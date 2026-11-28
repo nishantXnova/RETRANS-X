@@ -2,18 +2,31 @@
 Stream training script — byte-level SSM language model.
 """
 
-import os, time, math, pickle, numpy as np
+import os, time, math, pickle, json, subprocess, numpy as np
 from contextlib import nullcontext
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from data.packing import pack_windows
 out_dir = 'out'
+# Resume from out_dir/ckpt.pt (or an explicit path). The checkpoint stores the
+# model, optimizer, GradScaler, RNG state and iter_num, so a Colab disconnect
+# costs only the steps since the last eval instead of the whole run.
+resume = ''
 eval_interval = 500
 log_interval = 10
 eval_iters = 2
 eval_only = False
 always_save_checkpoint = True
 dataset = 'bytes'
+# Document-disjoint loader: when data/<dataset>/bounds_{train,val}.npy exist,
+# windows are sampled inside documents and never cross a boundary.
+document_aware = True
+# When bounds exist, pack consecutive documents into one window and mask the
+# targets that cross a document boundary. Without this, documents shorter than
+# block_size are zero-padded: at TinyStories' ~787-byte median, block 2048
+# wastes >50% of every batch and block 4096/16K wastes almost all of it.
+pack_documents = True
 gradient_accumulation_steps = 1
 batch_size = 1
 block_size = 256
@@ -21,6 +34,14 @@ n_embd = 256
 n_layer = 6
 ssm_d_state = 16
 n_predict = 4
+# SSM pole/Δ initialization. 'legacy' = flat pole -1 (default; measured better
+# at 0.85M/1500 steps), 's4d' = distinct log-spaced poles (opt-in).
+ssm_init = 'legacy'
+ssm_dt_min = 0.1
+ssm_dt_max = 1.0
+# Continuous byte patcher (0 = byte-rate; 2 or 4 = latent rate with byte residual)
+patch_factor = 0
+patch_residual = True
 dropout = 0.0
 bias = False
 learning_rate = 6e-4
@@ -87,8 +108,10 @@ delta_window = 0
 delta_lam_init = 2.2
 delta_beta_init = 0.0
 
-config_keys = [k for k, v in globals().items() if not k.startswith('_') and isinstance(v, (int, float, bool, str))]
 exec(open('configurator.py').read())
+# Recompute *after* the config file runs so keys it introduces (patch_factor,
+# ssm_init, document_aware, ...) are saved in the checkpoint's config dict.
+config_keys = [k for k, v in globals().items() if not k.startswith('_') and isinstance(v, (int, float, bool, str))]
 config = {k: globals()[k] for k in config_keys}
 
 ddp = int(os.environ.get('RANK', -1)) != -1
@@ -143,11 +166,65 @@ else:
 train_data = np.memmap(os.path.join(data_dir, 'train.bin'), dtype=np.uint8, mode='r')
 val_data = np.memmap(os.path.join(data_dir, 'val.bin'), dtype=np.uint8, mode='r')
 
+document_bounds = {}
+for _split in ('train', 'val'):
+    _path = os.path.join(data_dir, f'bounds_{_split}.npy')
+    document_bounds[_split] = (np.load(_path) if document_aware and os.path.exists(_path)
+                               else None)
+if document_bounds['train'] is not None and document_bounds['val'] is not None:
+    print(f"document-aware sampling: {len(document_bounds['train']):,} train docs, "
+          f"{len(document_bounds['val']):,} val docs")
+elif document_aware:
+    print("document-aware sampling: no bounds_*.npy found (byte-offset windows)")
+
+def _git_sha():
+    try:
+        return subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True,
+                                       stderr=subprocess.DEVNULL).strip()
+    except Exception:
+        return ''
+
+git_sha = _git_sha()
+data_manifest = None
+_manifest_path = os.path.join(data_dir, 'manifest.json')
+if os.path.exists(_manifest_path):
+    with open(_manifest_path, 'r', encoding='utf-8') as _handle:
+        data_manifest = json.load(_handle)
+    print(f"data manifest: {data_manifest.get('train_docs', '?')} train docs, "
+          f"seed {data_manifest.get('seed', '?')}, "
+          f"sha {str(data_manifest.get('input_sha256', ''))[:12]}")
+
 def get_batch(split):
     data = train_data if split == 'train' else val_data
-    ix = torch.randint(len(data) - block_size, (batch_size,))
-    x = torch.stack([torch.from_numpy((data[i:i+block_size]).astype(np.int64)) for i in ix])
-    y = torch.stack([torch.from_numpy((data[i+1:i+1+block_size]).astype(np.int64)) for i in ix])
+    bounds = document_bounds.get(split)
+    if bounds is not None and len(bounds) > 0:
+        if pack_documents and len(data) > block_size + 1:
+            # Packed: every position is real text, cross-document targets are -1.
+            starts = torch.randint(0, len(data) - block_size, (batch_size,)).tolist()
+            xs, ys = pack_windows(data, bounds, starts, block_size)
+        else:
+            xs = np.zeros((batch_size, block_size), dtype=np.int64)
+            ys = np.full((batch_size, block_size), -1, dtype=np.int64)
+            picks = torch.randint(0, len(bounds), (batch_size,)).tolist()
+            for row, doc in enumerate(picks):
+                start, end = int(bounds[doc][0]), int(bounds[doc][1])
+                if end - start >= block_size + 1:
+                    offset = int(torch.randint(start, end - block_size, (1,))[0])
+                    chunk = data[offset:offset + block_size + 1]
+                    xs[row] = chunk[:-1]
+                    ys[row] = chunk[1:]
+                else:
+                    chunk = data[start:end]
+                    length = len(chunk)
+                    xs[row, :length] = chunk
+                    if length >= 2:
+                        ys[row, :length - 1] = chunk[1:]
+        x = torch.from_numpy(xs)
+        y = torch.from_numpy(ys)
+    else:
+        ix = torch.randint(len(data) - block_size, (batch_size,))
+        x = torch.stack([torch.from_numpy((data[i:i+block_size]).astype(np.int64)) for i in ix])
+        y = torch.stack([torch.from_numpy((data[i+1:i+1+block_size]).astype(np.int64)) for i in ix])
     if device_type == 'cuda':
         x, y = x.pin_memory().to(device, non_blocking=True), y.pin_memory().to(device, non_blocking=True)
     else:
@@ -201,6 +278,8 @@ else:
         retr_mem_seg=retr_mem_seg, retr_gated=retr_gated,
         n_delta=n_delta, delta_head=delta_head, delta_window=delta_window,
         delta_lam_init=delta_lam_init, delta_beta_init=delta_beta_init,
+        patch_factor=patch_factor, patch_residual=patch_residual,
+        ssm_init=ssm_init, ssm_dt_min=ssm_dt_min, ssm_dt_max=ssm_dt_max,
         activation_checkpointing=activation_checkpointing,
     )
     gptconf = StreamConfig(**model_args)
@@ -220,14 +299,23 @@ if device_type == 'mps':
 elif triton_scan != 'off':
     if triton_scan not in {'fused', 'chunked', 'auto'}:
         raise ValueError("triton_scan must be one of: off, fused, chunked, auto")
+    why = None
     if model_type != 'stream':
-        raise ValueError('triton_scan is supported only by the Stream SSM backbone')
-    if device_type != 'cuda':
-        raise ValueError('triton_scan requires CUDA')
-    from triton_scan import enable_triton
-    enable_triton(model, auto=(triton_scan == 'auto'),
-                  fused=(triton_scan == 'fused'),
-                  chunked=(triton_scan == 'chunked'))
+        why = 'Triton scan is supported only by the Stream SSM backbone'
+    elif device_type != 'cuda':
+        why = 'Triton scan requires CUDA'
+    if why is not None:
+        # 'auto' is the default, so it must degrade gracefully on CPU/MPS/other
+        # backbones. Only an explicit fused/chunked request is an error.
+        if triton_scan == 'auto':
+            print(f"[scan] {why}; using the portable JIT reference scan")
+        else:
+            raise ValueError(why)
+    else:
+        from triton_scan import enable_triton
+        enable_triton(model, auto=(triton_scan == 'auto'),
+                      fused=(triton_scan == 'fused'),
+                      chunked=(triton_scan == 'chunked'))
 
 scaler = torch.amp.GradScaler(device_type, enabled=(dtype == 'float16')) if device_type == 'cuda' else None
 optimizer = model.configure_optimizers(weight_decay, learning_rate, (beta1, beta2), device_type)
@@ -256,11 +344,14 @@ def checkpoint_payload():
         'model_type': model_type,
         'model': unwrap_model().state_dict(),
         'optimizer': optimizer.state_dict(),
+        'scaler': scaler.state_dict() if scaler is not None else None,
         'model_args': model_args,
         'iter_num': iter_num,
         'best_val_loss': best_val_loss,
         'config': config,
         'rng_state': rng_state,
+        'data_manifest': data_manifest,
+        'git_sha': git_sha,
     }
 
 # Learning rate schedule
@@ -289,9 +380,34 @@ def estimate_loss():
     model.train()
     return out
 
-# Training loop
+# Training loop — restore everything needed for a deterministic resume.
 iter_num = 0
 best_val_loss = 1e9
+if str(resume).lower() not in ('', '0', 'false', 'none'):
+    if str(resume).lower() in ('1', 'true', 'yes', 'auto'):
+        resume_path = os.path.join(out_dir, 'ckpt.pt')
+    else:
+        resume_path = str(resume)
+    if not os.path.isfile(resume_path):
+        raise SystemExit(f'--resume: no checkpoint at {resume_path}')
+    ckpt = torch.load(resume_path, map_location=device, weights_only=False)
+    if ckpt.get('model_args') != model_args:
+        raise SystemExit('--resume: checkpoint model_args do not match the current config')
+    unwrap_model().load_state_dict(ckpt['model'])
+    optimizer.load_state_dict(ckpt['optimizer'])
+    if scaler is not None and ckpt.get('scaler') is not None:
+        scaler.load_state_dict(ckpt['scaler'])
+    iter_num = int(ckpt['iter_num'])
+    best_val_loss = float(ckpt['best_val_loss'])
+    rng = ckpt.get('rng_state', {})
+    if 'torch' in rng:
+        torch.set_rng_state(rng['torch'])
+    if 'numpy' in rng:
+        np.random.set_state(rng['numpy'])
+    if device_type == 'cuda' and 'cuda' in rng:
+        torch.cuda.set_rng_state_all(rng['cuda'])
+    print(f"resumed from {resume_path} at iter {iter_num:,} "
+          f"(best val loss {best_val_loss:.4f})")
 
 X, Y = get_batch('train')
 t0 = time.time()

@@ -32,7 +32,7 @@
 4. **Verify the streaming contract:**
    ```bash
    cd VECTOR
-   python -m unittest tests/test_stream_contract.py
+   python -m unittest discover -s tests
    ```
 
    Pure Stream models expose `prefill(prefix)` and `step(byte, state)`. Their
@@ -41,7 +41,34 @@
    retrieval and delta-memory blocks deliberately reject this API until they
    have independently verified carried-state kernels.
 
-5. **T4 optimized runs:**
+   The same contract now includes **multi-byte speculative decode**:
+
+   ```python
+   logits, state = model.prefill_horizons(prefix)   # all n_predict heads
+   out = model.generate_speculative(prefix, 256, temperature=0)
+   ```
+
+   Heads 1..`n_predict-1` draft bytes for free; one `verify_chunk` forward
+   consumes the whole draft from the carried state and the longest verified
+   prefix is accepted. `temperature=0` is byte-identical to sequential greedy;
+   `temperature>0` uses exact rejection sampling. `bench_decode.py` reports the
+   real acceptance rate, bytes/round, and speedup.
+
+5. **Document-disjoint data + honest evaluation:**
+   ```bash
+   python data/prepare_documents.py --input data/bytes/TinyStories-train.txt \
+       --out data/bytes_docs
+   python train.py config/stream_light.py --dataset=bytes_docs
+   python eval_stream.py --checkpoint out_stream/ckpt.pt --dataset bytes_docs
+   ```
+
+   `prepare_documents.py` splits whole documents by a seeded content hash and
+   writes `bounds_*.npy`; `train.py` then samples windows inside documents.
+   `eval_stream.py` reports BPB with a document bootstrap CI, per-horizon top-1
+   agreement, projected speculative bytes/round, and constant decode-state
+   bytes.
+
+6. **T4 optimized runs:**
    ```bash
    # Throughput-oriented 4K training (FP16 Tensor Cores + verified Triton scan)
    python train.py config/stream_t4_4k.py
@@ -57,6 +84,41 @@
    training byte throughput, peak VRAM, model size, GPU identity, and scan
    path. Never compare unsynchronized wall-clock timings.
 
+7. **Quality-first 10M run (data gate + budget audit):**
+   ```bash
+   # Full pass over TinyStories drops ~7% exact duplicates and ~2% repetitive docs
+   python data/prepare_quality.py --input data/tinystories/TinyStories-train.txt \
+       --out data/tinystories_quality
+
+   # 14L/256D + n_predict=4 + patch_factor=2 = 10.03M params, 2x less SSM work
+   python analyze_budget.py --config config/stream_10m_quality.py --used_bytes 153
+   python train.py config/stream_10m_quality.py
+
+   # Equal-parameter byte-rate ablation
+   python train.py config/stream_10m_quality_byte.py
+   ```
+
+   `data/prepare_quality.py` is a strict superset of `prepare_documents.py`:
+   same document-disjoint contract, plus UTF-8/quality filters, exact dedup,
+   optional MinHash near-dedup, and `quality_report.json` with every drop
+   reason. See `DATA_QUALITY.md` for the measured corpus statistics and the
+   parameter/vocabulary budget. `eval_stream.py` loads `bounds_val.npy`
+   directly, so evaluation stays document-disjoint on these datasets.
+
+    **Colab T4 / interrupted sessions:** checkpoints now restore model,
+    optimizer, GradScaler, RNG state and iteration. Keep `out_dir` on Google
+    Drive and resume after a disconnect:
+
+    ```bash
+    python train.py config/stream_10m_quality.py --out_dir=/drive/.../out --max_iters=3000
+    python train.py config/stream_10m_quality.py --out_dir=/drive/.../out --max_iters=6000 --resume=auto
+    ```
+
+    The notebook `colab/quality_10m_colab.ipynb` automates this end to end:
+    Drive mount, code checkout, dataset build/download with SHA-256 check, a
+    30-step throughput probe, chunked training with resume, and final BPB.
+
+
 ### Architecture at a Glance
 
 | Component | Replacement | Notes |
@@ -64,7 +126,8 @@
 | `FractalRouter` | nanoGPT `wte` | Byte/Fourier continuous embedding |
 | `SaliencyGate` | — | Info-gain pruning → `T_eff < T` |
 | `ConceptAddress` | — | `(v, κ)` keyed atoms |
-| `SSMBlock` | Transformer attention | Linear `O(T_eff)` scan, 3× per group |
+| `SSMBlock` | Transformer attention | Linear `O(T_eff)` scan, 3× per group; S4D log-spaced poles + log-uniform Δ available (`ssm_init='s4d'`), flat default |
+| `generate_speculative` | sequential byte decode | Draft with horizon heads, verify a whole block in one carried-state scan |
 | `AtomAttention` | Transformer attention | GQA + content-addressed `κ`, 1× per group |
 | `MoELayer` | MLP | Sparse experts with load-balance aux loss |
 | `DualLoss` | Cross-entropy | `L_pred + L_recon + L_budget + L_anchor + L_balance` |
