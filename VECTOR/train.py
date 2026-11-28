@@ -391,9 +391,16 @@ if str(resume).lower() not in ('', '0', 'false', 'none'):
     if not os.path.isfile(resume_path):
         raise SystemExit(f'--resume: no checkpoint at {resume_path}')
     ckpt = torch.load(resume_path, map_location=device, weights_only=False)
-    if ckpt.get('model_args') != model_args:
-        raise SystemExit('--resume: checkpoint model_args do not match the current config')
-    unwrap_model().load_state_dict(ckpt['model'])
+    # Compare tensor shapes, not the config dict. A config such as
+    # activation_checkpointing or dropout changes no weights, so it must be
+    # allowed to change when resuming (e.g. to fit a smaller GPU); only a real
+    # architecture mismatch should block the load.
+    current_sd = unwrap_model().state_dict()
+    saved_sd = ckpt['model']
+    if set(current_sd) != set(saved_sd) or any(
+            current_sd[k].shape != saved_sd[k].shape for k in current_sd):
+        raise SystemExit('--resume: checkpoint model shapes do not match the current config')
+    unwrap_model().load_state_dict(saved_sd)
     optimizer.load_state_dict(ckpt['optimizer'])
     if scaler is not None and ckpt.get('scaler') is not None:
         scaler.load_state_dict(ckpt['scaler'])
