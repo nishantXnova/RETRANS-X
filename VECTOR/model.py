@@ -55,6 +55,23 @@ def _ssm_fwd(a_vec: torch.Tensor, b_vec: torch.Tensor, T_s: int) -> torch.Tensor
     return out
 
 @torch.jit.script
+def _ssm_fwd_init(a_vec: torch.Tensor, b_vec: torch.Tensor,
+                  h0: torch.Tensor) -> torch.Tensor:
+    """Same recurrence as `_ssm_fwd`, but carried over a caller-supplied state.
+
+    Used by speculative verification: k drafted bytes are consumed in one pass
+    starting from the decode state instead of k sequential one-byte steps.
+    """
+    Bs, T_s, Hc, Nc = a_vec.shape
+    h = h0
+    out = torch.empty_like(a_vec)
+    for t in range(T_s):
+        h = h * a_vec[:, t] + b_vec[:, t]
+        out[:, t] = h
+    return out
+
+
+@torch.jit.script
 def _ssm_bwd(grad_output: torch.Tensor, a_vec: torch.Tensor,
              out: torch.Tensor) -> List[torch.Tensor]:
     Bs, T_s, Hc, Nc = a_vec.shape
@@ -154,11 +171,20 @@ def parallel_ssm_scan(u: torch.Tensor, dt: torch.Tensor,
 # -----------------------------------------------------------------------------
 class SSMBlock(nn.Module):
     def __init__(self, n_embd: int, ssm_d_state: int = 16,
-                 ssm_d_conv: int = 4, ssm_expand: int = 2, bias: bool = False):
+                 ssm_d_conv: int = 4, ssm_expand: int = 2, bias: bool = False,
+                 ssm_init: str = 'legacy', dt_min: float = 0.1,
+                 dt_max: float = 1.0):
         super().__init__()
+        if ssm_init not in ('s4d', 'legacy'):
+            raise ValueError("ssm_init must be 's4d' or 'legacy'")
+        if not 0.0 < dt_min <= dt_max:
+            raise ValueError("require 0 < dt_min <= dt_max")
         self.n_embd = n_embd
         self.ssm_d_state = ssm_d_state
         self.ssm_d_conv = ssm_d_conv
+        self.ssm_init = ssm_init
+        self.dt_min = dt_min
+        self.dt_max = dt_max
         hidden = n_embd * ssm_expand
 
         self.in_proj = nn.Linear(n_embd, hidden * 2, bias=bias)
@@ -168,10 +194,34 @@ class SSMBlock(nn.Module):
         self.x_proj = nn.Linear(hidden, ssm_d_state * 2, bias=bias)
         self.dt_proj = nn.Linear(hidden, hidden, bias=True)
 
-        self.A_log = nn.Parameter(torch.zeros(hidden, ssm_d_state))
+        if ssm_init == 'legacy':
+            # Historical behaviour: every pole identical at -1.
+            a_init = torch.zeros(hidden, ssm_d_state)
+        else:
+            # S4D-real / Mamba timescale spectrum: mode n decays n× faster than
+            # mode 1, so the N-dim state spans timescales instead of collapsing
+            # to a rank-1 recurrence. Fixes ENGINEERING_AUDIT.md
+            # "log-uniform timescale init: OPEN — all modes start identically".
+            a_init = torch.log(torch.arange(1, ssm_d_state + 1,
+                                           dtype=torch.float32))
+            a_init = a_init.unsqueeze(0).expand(hidden, -1).clone()
+        self.A_log = nn.Parameter(a_init)
         self.D = nn.Parameter(torch.randn(hidden))
         self.out_proj = nn.Linear(hidden, n_embd, bias=bias)
         self.ln = nn.LayerNorm(n_embd)
+
+    @torch.no_grad()
+    def reset_timescale_bias(self) -> None:
+        """Log-uniform Δ bias, as in Mamba (init only; does not touch A_log).
+
+        Must run after `Stream._init_weights`, which zeroes every Linear bias.
+        """
+        if self.ssm_init == 'legacy':
+            return
+        dt = torch.exp(torch.empty_like(self.dt_proj.bias).uniform_(
+            math.log(self.dt_min), math.log(self.dt_max)))
+        # inverse softplus: x = y + log(-expm1(-y))
+        self.dt_proj.bias.copy_(dt + torch.log(-torch.expm1(-dt)))
 
     def forward(self, x: torch.Tensor) -> Tuple[torch.Tensor, 'SSMBlockState']:
         B, T, D = x.shape
@@ -256,6 +306,61 @@ class SSMBlock(nn.Module):
         next_history = (conv_input[:, -history_len:].detach() if history_len else
                         conv_input[:, :0].detach())
         return out, SSMBlockState(ssm=next_ssm.detach(), conv=next_history)
+
+    @torch.no_grad()
+    def forward_chunk(self, x: torch.Tensor,
+                      state: 'SSMBlockState') -> Tuple[torch.Tensor, 'SSMBlockState', List['SSMBlockState']]:
+        """Consume k > 1 byte positions in one pass from a carried state.
+
+        Mathematically identical to k calls to `step`, but the whole chunk is a
+        single convolution + single fused scan + one set of projections. This is
+        the verification kernel for speculative byte decoding: it also returns
+        the per-position states so a rejected draft can be rewound to the last
+        accepted byte without recomputing the prefix.
+
+        x: (B, k, D) pre-embedded bytes. Returns (out (B,k,D), final_state,
+        states_after_each_position).
+        """
+        if x.ndim != 3 or x.shape[1] == 0:
+            raise ValueError(f"forward_chunk expects (B, k>0, D), got {tuple(x.shape)}")
+        B, K, _ = x.shape
+        x_main, gate = self.in_proj(x).chunk(2, dim=-1)
+        x_main = self.act(x_main)
+        gate = torch.sigmoid(gate)
+
+        history_len = self.ssm_d_conv - 1
+        if state is None:
+            conv_history = x_main.new_zeros(B, history_len, x_main.shape[-1])
+            ssm_state = x_main.new_zeros(B, x_main.shape[-1], self.ssm_d_state)
+        else:
+            conv_history, ssm_state = state.conv, state.ssm
+
+        # No padding: consuming [history, new] with the causal kernel yields
+        # exactly the K new conv outputs, with the historical context folded in.
+        seq = torch.cat((conv_history, x_main), dim=1)
+        x_conv = F.conv1d(seq.transpose(1, 2), self.conv1d.weight,
+                          self.conv1d.bias, groups=self.conv1d.groups).transpose(1, 2)
+        x_conv = self.act(x_conv)
+
+        dt = F.softplus(self.dt_proj(x_conv))
+        b_param, c_param = self.x_proj(x_conv).chunk(2, dim=-1)
+        A = -torch.exp(self.A_log.float()).to(dtype=x.dtype)
+        a = torch.exp(dt.unsqueeze(-1) * A.unsqueeze(0))          # (B,K,H,N)
+        b = dt.unsqueeze(-1) * b_param.unsqueeze(2) * x_conv.unsqueeze(-1)
+        h_all = _ssm_fwd_init(a, b, ssm_state)                    # (B,K,H,N)
+
+        y = (h_all * c_param.unsqueeze(2)).sum(-1) + self.D.to(x.dtype) * x_conv
+        out = self.ln(self.out_proj(y * gate) + x)
+
+        if history_len:
+            conv_states = torch.stack(
+                [seq[:, j + 1:j + 1 + history_len] for j in range(K)], dim=1)
+        else:
+            conv_states = seq.new_zeros(B, K, 0, seq.shape[-1])
+        per_position = [SSMBlockState(ssm=h_all[:, j].detach(),
+                                      conv=conv_states[:, j].detach())
+                        for j in range(K)]
+        return out, per_position[-1], per_position
 
 
 @dataclass
@@ -687,6 +792,13 @@ class StreamConfig:
     patch_factor: int = 0             # 0=off, 2 or 4: continuous byte patcher (causal, learned, O(n/patch))
     patch_residual: bool = True       # keep byte-rate residual route for spelling/code/Unicode
     activation_checkpointing: bool = False  # trade recompute for T4 VRAM
+    # SSM initialization. 'legacy' is the flat pole at -1 (default: it measured
+    # better at 0.85M/1500 steps). 's4d' gives each mode a distinct pole
+    # (decay 1..N) plus a log-uniform Δ in [ssm_dt_min, ssm_dt_max]; use it as
+    # the long-context / larger-state option, not as an assumed win.
+    ssm_init: str = 'legacy'
+    ssm_dt_min: float = 0.1
+    ssm_dt_max: float = 1.0
 
 
 class BytePatcher(nn.Module):
@@ -739,6 +851,38 @@ class StreamState:
     last_latent: Optional[torch.Tensor] = None  # (B, D) last completed latent output
 
 
+def _truncate_top_k(probs: torch.Tensor, k: int) -> torch.Tensor:
+    """Renormalized top-k truncation of a probability tensor (last dim = vocab)."""
+    if k >= probs.shape[-1]:
+        return probs
+    threshold = torch.topk(probs, k, dim=-1).values[..., -1:]
+    probs = probs * (probs >= threshold)
+    return probs / probs.sum(dim=-1, keepdim=True)
+
+
+def _rejection_choice(p: torch.Tensor, q: torch.Tensor, token: int,
+                      u: float) -> Tuple[bool, Optional[torch.Tensor]]:
+    """Exact speculative-sampling accept/test step.
+
+    `draft ~ q` is accepted with probability min(1, p(draft)/q(draft)); on
+    rejection the caller samples from the residual (p - q)+. This is the
+    standard speculative-sampling identity and works for *any* proposal q over
+    the target support: accepted mass min(p,q) plus residual mass exactly
+    reconstructs p. Kept separate so the identity is unit-tested.
+    """
+    pt = float(p[token])
+    qt = float(q[token])
+    ratio = min(1.0, pt / qt) if qt > 0.0 else 0.0
+    if u < ratio:
+        return True, None
+    residual = (p - q).clamp_min(0.0)
+    total = float(residual.sum())
+    if total <= 0.0:  # numerically degenerate: fall back to the target itself
+        residual = p
+        total = float(residual.sum())
+    return False, residual / total
+
+
 class Stream(nn.Module):
     def __init__(self, config: StreamConfig):
         super().__init__()
@@ -751,7 +895,9 @@ class Stream(nn.Module):
 
         n_ssm = max(0, config.n_layer - config.n_retrieval - config.n_delta)
         self.blocks = nn.ModuleList(
-            [SSMBlock(config.n_embd, ssm_d_state=config.ssm_d_state, bias=config.bias)
+            [SSMBlock(config.n_embd, ssm_d_state=config.ssm_d_state, bias=config.bias,
+                      ssm_init=config.ssm_init, dt_min=config.ssm_dt_min,
+                      dt_max=config.ssm_dt_max)
              for _ in range(n_ssm)]
             + [RetrievalBlock(config.n_embd, n_head=config.n_attn_head,
                               window=config.window_size, n_global=config.n_global,
@@ -784,6 +930,10 @@ class Stream(nn.Module):
         for _m in self.modules():
             if isinstance(_m, DeltaMemoryBlock):
                 _m.reset_gate_bias()
+        # ...and it zeroes SSM dt biases. Restore log-uniform Δ after that pass.
+        for _m in self.modules():
+            if isinstance(_m, SSMBlock):
+                _m.reset_timescale_bias()
         for pn, p in self.named_parameters():
             # out_proj / c_proj / retrieval proj get GPT-2-style residual scaling.
             # '.proj.weight' matches only the retrieval block's proj (dt_proj and
@@ -895,18 +1045,31 @@ class Stream(nn.Module):
         # Equal weighting gives far horizons equal influence despite fewer labels
         # and weaker signal — see ENGINEERING_AUDIT.md. Weights [1.0, .35, .15, .05]
         # normalized, so k=0 dominates while far heads remain auxiliary.
+        #
+        # reduction='sum' / valid-count instead of ignore_index means a horizon
+        # with zero valid targets (short document, padding, or T <= k) is simply
+        # skipped rather than producing NaN from an empty mean.
         raw_w = [1.0, 0.35, 0.15, 0.05]
         w = raw_w[:np]
         w_sum = sum(w)
         w = [x / w_sum for x in w]
-        loss = 0.0
+        loss = None
+        active = 0.0
         for k in range(np):
-            loss = loss + w[k] * F.cross_entropy(
-                logits[:, :T - k, k].reshape(-1, vs),
-                targets[:, k:].reshape(-1),
-                ignore_index=-1
-            )
-        return loss
+            if T <= k:
+                continue
+            tgt = targets[:, k:]
+            valid = tgt != -1
+            n_valid = int(valid.sum())
+            if n_valid == 0:
+                continue
+            ce = F.cross_entropy(
+                logits[:, :T - k, k][valid], tgt[valid], reduction='sum') / n_valid
+            loss = w[k] * ce if loss is None else loss + w[k] * ce
+            active += w[k]
+        if loss is None:
+            return logits.sum() * 0.0
+        return loss / active
 
     def configure_optimizers(self, weight_decay, learning_rate, betas, device_type):
         import inspect
@@ -936,21 +1099,35 @@ class Stream(nn.Module):
                 f"{joined} needs a verified carried-state kernel first.")
 
     @torch.no_grad()
-    def prefill(self, idx: torch.Tensor) -> Tuple[torch.Tensor, StreamState]:
-        """Encode a non-empty byte prefix and return next-byte logits and state."""
+    def prefill_horizons(self, idx: torch.Tensor) -> Tuple[torch.Tensor, StreamState]:
+        """Encode a non-empty prefix; return all horizon logits at the last byte.
+
+        Shape: (B, n_predict, vocab_size). Head 0 is the honest next-byte
+        distribution; heads 1..n_predict-1 are the drafts used by
+        `generate_speculative`.
+        """
         self._require_streaming_blocks()
         if idx.ndim != 2 or idx.shape[1] == 0:
             raise ValueError("prefill expects a non-empty (B, T) byte tensor")
         if idx.shape[1] > self.config.block_size:
             raise ValueError("prefix exceeds training block_size; chunk prefill explicitly")
         logits, _, state = self(idx, return_state=True)
-        return logits[:, -1, :self.config.vocab_size], state
+        npred = self.config.n_predict
+        return logits[:, -1].view(idx.shape[0], npred, self.config.vocab_size), state
 
     @torch.no_grad()
-    def step(self, idx: torch.Tensor, state: StreamState) -> Tuple[torch.Tensor, StreamState]:
-        """Consume one byte per batch item and return logits for its successor.
-        Pure SSM (+optional buffered patcher) only — O(1) per step.
-        Retrieval/Delta need verified carried-state kernels first."""
+    def prefill(self, idx: torch.Tensor) -> Tuple[torch.Tensor, StreamState]:
+        """Encode a non-empty byte prefix and return next-byte logits and state."""
+        logits, state = self.prefill_horizons(idx)
+        return logits[:, 0], state
+
+    @torch.no_grad()
+    def step_horizons(self, idx: torch.Tensor, state: StreamState) -> Tuple[torch.Tensor, StreamState]:
+        """One byte in, *all* horizon logits (B, n_predict, vocab) out.
+
+        `step` is the primary-head view of this; the extra horizon heads are
+        what make multi-byte speculative drafting free.
+        """
         self._require_streaming_blocks()
         if idx.ndim == 2 and idx.shape[1] == 1:
             idx = idx[:, 0]
@@ -989,7 +1166,7 @@ class Stream(nn.Module):
                 y_up = h  # no shift needed
                 x = y_up + x_byte if self.config.patch_residual else y_up
                 logits = self.head(self.ln_f(x)).view(B, self.config.n_predict, self.config.vocab_size)
-                return logits[:, 0], StreamState(blocks=next_states, patch_buf=buf, patch_ptr=0, last_latent=last_lat)
+                return logits, StreamState(blocks=next_states, patch_buf=buf, patch_ptr=0, last_latent=last_lat)
             else:
                 # Build patch of P bytes: [buf[ptr], ..., buf[ptr+P-2], x_byte] circular
                 # Simpler: keep linear buffer that fills sequentially, not ring, resetting after P
@@ -1034,7 +1211,7 @@ class Stream(nn.Module):
                 else:
                     x = y_up
                 logits = self.head(self.ln_f(x)).view(B, self.config.n_predict, self.config.vocab_size)
-                return logits[:, 0], StreamState(blocks=next_states, patch_buf=buf, patch_ptr=ptr, last_latent=last_lat)
+                return logits, StreamState(blocks=next_states, patch_buf=buf, patch_ptr=ptr, last_latent=last_lat)
         else:
             # Non-patched path: original O(1) per-byte SSM/Delta/Retrieval stepping
             x = x_byte
@@ -1050,12 +1227,56 @@ class Stream(nn.Module):
                     ns = block_state
                 next_states.append(ns)
             logits = self.head(self.ln_f(x)).view(B, self.config.n_predict, self.config.vocab_size)
-            return logits[:, 0], StreamState(blocks=next_states)
+            return logits, StreamState(blocks=next_states)
+
+    @torch.no_grad()
+    def step(self, idx: torch.Tensor, state: StreamState) -> Tuple[torch.Tensor, StreamState]:
+        """Consume one byte per batch item and return logits for its successor.
+
+        Pure SSM (+optional buffered patcher) only — O(1) per step.
+        Retrieval/Delta need verified carried-state kernels first.
+        """
+        logits, state = self.step_horizons(idx, state)
+        return logits[:, 0], state
+
+    @torch.no_grad()
+    def verify_chunk(self, idx: torch.Tensor,
+                     state: StreamState) -> Tuple[torch.Tensor, List[StreamState]]:
+        """Consume k drafted bytes from a carried state in a single parallel pass.
+
+        Returns per-position horizon logits (B, k, n_predict, vocab) and the
+        state after *each* position, so a rejected draft rewinds to the last
+        accepted byte with no recomputation. Requires the pure-SSM byte path.
+        """
+        self._require_streaming_blocks()
+        if self.patcher is not None:
+            raise NotImplementedError(
+                "speculative verification requires patch_factor=0 (byte-rate state)")
+        if idx.ndim != 2 or idx.shape[1] == 0:
+            raise ValueError("verify_chunk expects a non-empty (B, k) byte tensor")
+        if not isinstance(state, StreamState) or len(state.blocks) != len(self.blocks):
+            raise ValueError("StreamState belongs to a different model")
+
+        x = self.byte_embed(idx)
+        per_block: List[List[SSMBlockState]] = []
+        for block, block_state in zip(self.blocks, state.blocks):
+            x, _, states = block.forward_chunk(x, block_state)
+            per_block.append(states)
+
+        B, K = idx.shape
+        logits = self.head(self.ln_f(x)).view(
+            B, K, self.config.n_predict, self.config.vocab_size)
+        states_by_position = [
+            StreamState(blocks=[per_block[b][j] for b in range(len(self.blocks))])
+            for j in range(K)]
+        return logits, states_by_position
 
     @staticmethod
     def _sample_next(logits: torch.Tensor, temperature: float, top_k: Optional[int]) -> torch.Tensor:
-        if temperature <= 0:
-            raise ValueError("temperature must be positive")
+        if temperature < 0:
+            raise ValueError("temperature must be non-negative (0 = greedy)")
+        if temperature == 0:
+            return logits.argmax(dim=-1, keepdim=True)
         logits = logits / temperature
         if top_k is not None:
             if not 1 <= top_k <= logits.shape[-1]:
@@ -1066,7 +1287,10 @@ class Stream(nn.Module):
 
     @torch.no_grad()
     def generate(self, idx, max_new_tokens, temperature=1.0, top_k=None):
-        """Correct one-byte autoregressive sampling with constant-size state."""
+        """One-byte autoregressive sampling with constant-size state.
+
+        `temperature=0` is greedy decoding.
+        """
         was_training = self.training
         self.eval()
         try:
@@ -1075,6 +1299,123 @@ class Stream(nn.Module):
                 idx_next = self._sample_next(logits, temperature, top_k)
                 idx = torch.cat((idx, idx_next), dim=1)
                 logits, state = self.step(idx_next, state)
+            return idx
+        finally:
+            self.train(was_training)
+
+    @torch.no_grad()
+    def generate_speculative(self, idx, max_new_tokens, temperature=0.0,
+                             top_k=None, draft_len=None, stats=None):
+        """Multi-byte decode: draft with the horizon heads, verify in one pass.
+
+        The model already predicts `n_predict` bytes ahead at every position, so
+        heads 1..k-1 are free drafts. A single `verify_chunk` forward consumes
+        the whole draft with the carried state, which is O(k) work in one kernel
+        rather than k sequential steps, then the longest matching prefix wins.
+
+        * `temperature=0` is **exact greedy**: byte-identical to the sequential
+          argmax loop, by construction (the verifier's head 0 is the target).
+        * `temperature>0` uses exact rejection sampling (`_rejection_choice`),
+          so the output distribution is the model's sampling distribution, not
+          an approximation. `top_k` truncates the target and proposals alike.
+
+        Batch size must be 1 (per-element state rewinds differ); pure SSM only.
+        `stats` (optional dict) is filled with rounds / tokens / acceptance so a
+        benchmark can report the real speedup breakdown.
+        """
+        was_training = self.training
+        self.eval()
+        if stats is not None:
+            stats.clear()
+        try:
+            if idx.ndim != 2 or idx.shape[0] != 1:
+                raise ValueError("generate_speculative supports batch size 1")
+            if self.patcher is not None:
+                raise NotImplementedError(
+                    "speculative decoding requires patch_factor=0 (byte-rate state)")
+            if temperature < 0:
+                raise ValueError("temperature must be non-negative (0 = greedy)")
+            if top_k is not None and not 1 <= top_k <= self.config.vocab_size:
+                raise ValueError("top_k must be between 1 and vocab_size")
+            if max_new_tokens <= 0:
+                return idx
+
+            npred = self.config.n_predict
+            k = npred if draft_len is None else min(int(draft_len), npred)
+            if k < 2:
+                return self.generate(idx, max_new_tokens, temperature, top_k)
+
+            logits_all, state = self.prefill_horizons(idx)
+            emitted = 0
+            rounds = 0
+            verified = 0
+
+            while emitted < max_new_tokens:
+                kk = min(k, max_new_tokens - emitted)
+
+                if temperature == 0:
+                    draft = logits_all[:, :kk].argmax(dim=-1)          # (1, kk)
+                    q = None
+                else:
+                    q = F.softmax(logits_all[:, :kk] / temperature, dim=-1)
+                    if top_k is not None:
+                        q = _truncate_top_k(q, top_k)
+                    draft = torch.multinomial(
+                        q.reshape(-1, q.shape[-1]), 1).reshape(1, kk)
+
+                # One parallel forward consumes the entire draft.
+                verified_logits, states = self.verify_chunk(draft, state)
+                rounds += 1
+                verified += kk
+
+                if temperature == 0:
+                    matched = 0
+                    while (matched < kk - 1 and
+                           int(draft[0, matched + 1]) ==
+                           int(verified_logits[0, matched, 0].argmax())):
+                        matched += 1
+                    take = matched + 1
+                    idx = torch.cat((idx, draft[:, :take]), dim=1)
+                    logits_all = verified_logits[:, matched]
+                    state = states[matched]
+                else:
+                    accepted = [draft[0, 0]]  # p_0 == q_0 by construction
+                    rejected_at = None
+                    for j in range(1, kk):
+                        p = F.softmax(verified_logits[0, j - 1, 0] / temperature,
+                                      dim=-1)
+                        if top_k is not None:
+                            p = _truncate_top_k(p, top_k)
+                        ok, residual = _rejection_choice(
+                            p, q[0, j], int(draft[0, j]), float(torch.rand(())))
+                        if ok:
+                            accepted.append(draft[0, j])
+                        else:
+                            rejected_at = j
+                            accepted.append(torch.multinomial(residual, 1)[0])
+                            break
+                    tokens = torch.stack(accepted).unsqueeze(0)
+                    idx = torch.cat((idx, tokens), dim=1)
+                    if rejected_at is None:
+                        logits_all = verified_logits[:, kk - 1]
+                        state = states[kk - 1]
+                    else:
+                        # The resampled token was not part of the verified
+                        # chunk, so consume it to get the next anchor.
+                        logits_all, state = self.step_horizons(
+                            tokens[:, -1:], states[rejected_at - 1])
+                    take = len(accepted)
+
+                emitted += take
+
+            if stats is not None:
+                stats['rounds'] = rounds
+                stats['tokens'] = emitted
+                stats['verified_draft_tokens'] = verified
+                stats['tokens_per_round'] = emitted / max(rounds, 1)
+                extra = emitted - rounds                     # accepted beyond the
+                budget = verified - rounds                   # guaranteed head 0
+                stats['draft_accept_rate'] = extra / budget if budget > 0 else 0.0
             return idx
         finally:
             self.train(was_training)
