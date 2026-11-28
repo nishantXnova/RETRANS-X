@@ -407,12 +407,14 @@ if str(resume).lower() not in ('', '0', 'false', 'none'):
     iter_num = int(ckpt['iter_num'])
     best_val_loss = float(ckpt['best_val_loss'])
     rng = ckpt.get('rng_state', {})
+    # `map_location=device` puts every saved tensor on the GPU, but both CPU
+    # and CUDA generator set_state() require CPU ByteTensors. Move them back.
     if 'torch' in rng:
-        torch.set_rng_state(rng['torch'])
+        torch.set_rng_state(rng['torch'].cpu())
     if 'numpy' in rng:
         np.random.set_state(rng['numpy'])
     if device_type == 'cuda' and 'cuda' in rng:
-        torch.cuda.set_rng_state_all(rng['cuda'])
+        torch.cuda.set_rng_state_all([state.cpu() for state in rng['cuda']])
     print(f"resumed from {resume_path} at iter {iter_num:,} "
           f"(best val loss {best_val_loss:.4f})")
 
