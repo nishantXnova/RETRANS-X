@@ -173,12 +173,14 @@ class SSMBlock(nn.Module):
     def __init__(self, n_embd: int, ssm_d_state: int = 16,
                  ssm_d_conv: int = 4, ssm_expand: int = 2, bias: bool = False,
                  ssm_init: str = 'legacy', dt_min: float = 0.1,
-                 dt_max: float = 1.0):
+                 dt_max: float = 1.0, dt_rank: int = 0):
         super().__init__()
         if ssm_init not in ('s4d', 'legacy'):
             raise ValueError("ssm_init must be 's4d' or 'legacy'")
         if not 0.0 < dt_min <= dt_max:
             raise ValueError("require 0 < dt_min <= dt_max")
+        if dt_rank < 0:
+            raise ValueError("dt_rank must be >= 0")
         self.n_embd = n_embd
         self.ssm_d_state = ssm_d_state
         self.ssm_d_conv = ssm_d_conv
@@ -192,7 +194,16 @@ class SSMBlock(nn.Module):
                                 padding=ssm_d_conv - 1, groups=hidden, bias=bias)
         self.act = nn.SiLU()
         self.x_proj = nn.Linear(hidden, ssm_d_state * 2, bias=bias)
-        self.dt_proj = nn.Linear(hidden, hidden, bias=True)
+        # Timestep projection. `dt_rank=0` keeps the historical full-rank
+        # (hidden -> hidden) map. A positive rank inserts a bottleneck
+        # (hidden -> dt_rank -> hidden), which is what Mamba does by default:
+        # the timestep is a per-channel scalar, so spending hidden^2 parameters
+        # on it is the single largest avoidable block in this architecture
+        # (39% of a 512-wide block). See PRE_50M_PLAN.md.
+        self.dt_rank = int(dt_rank)
+        self.dt_proj = nn.Linear(self.dt_rank or hidden, hidden, bias=True)
+        self.dt_down = (nn.Linear(hidden, self.dt_rank, bias=False)
+                        if self.dt_rank else None)
 
         if ssm_init == 'legacy':
             # Historical behaviour: every pole identical at -1.
@@ -223,6 +234,27 @@ class SSMBlock(nn.Module):
         # inverse softplus: x = y + log(-expm1(-y))
         self.dt_proj.bias.copy_(dt + torch.log(-torch.expm1(-dt)))
 
+    def _dt(self, x_conv: torch.Tensor) -> torch.Tensor:
+        """Timestep projection, full-rank (dt_rank=0) or low-rank."""
+        if self.dt_down is not None:
+            x_conv = self.dt_down(x_conv)
+        return self.dt_proj(x_conv)
+
+    @torch.no_grad()
+    def init_dt_path(self) -> None:
+        """Restore the timestep path after `Stream._init_weights`.
+
+        `_init_weights` gives every Linear std=0.02 and zeroes every bias. For a
+        low-rank path that shrinks the composed gain by sqrt(dt_rank) relative
+        to the full-rank map, which would start every Δ far too small (a ≈ 1,
+        no decay). Scale the up-projection so the composed gain matches, then
+        re-apply the log-uniform Δ bias.
+        """
+        if self.dt_down is not None:
+            nn.init.normal_(self.dt_proj.weight, mean=0.0,
+                            std=1.0 / math.sqrt(self.dt_rank))
+        self.reset_timescale_bias()
+
     def forward(self, x: torch.Tensor) -> Tuple[torch.Tensor, 'SSMBlockState']:
         B, T, D = x.shape
         H = self.n_embd * (D // self.n_embd) if D != self.n_embd else self.n_embd * 2
@@ -235,7 +267,7 @@ class SSMBlock(nn.Module):
         x_conv = self.conv1d(x_main.transpose(1, 2))[..., :T].transpose(1, 2)
         x_conv = self.act(x_conv)
 
-        dt = F.softplus(self.dt_proj(x_conv))
+        dt = F.softplus(self._dt(x_conv))
         B_param, C_param = self.x_proj(x_conv).chunk(2, dim=-1)
         A = -torch.exp(self.A_log.float())
 
@@ -295,7 +327,7 @@ class SSMBlock(nn.Module):
         x_conv = F.conv1d(conv_input.transpose(1, 2), self.conv1d.weight,
                           self.conv1d.bias, groups=self.conv1d.groups).squeeze(-1)
         x_conv = self.act(x_conv)
-        dt = F.softplus(self.dt_proj(x_conv))
+        dt = F.softplus(self._dt(x_conv))
         B_param, C_param = self.x_proj(x_conv).chunk(2, dim=-1)
         A = -torch.exp(self.A_log.float()).to(dtype=x.dtype)
         a = torch.exp(dt.unsqueeze(-1) * A.unsqueeze(0))
@@ -342,7 +374,7 @@ class SSMBlock(nn.Module):
                           self.conv1d.bias, groups=self.conv1d.groups).transpose(1, 2)
         x_conv = self.act(x_conv)
 
-        dt = F.softplus(self.dt_proj(x_conv))
+        dt = F.softplus(self._dt(x_conv))
         b_param, c_param = self.x_proj(x_conv).chunk(2, dim=-1)
         A = -torch.exp(self.A_log.float()).to(dtype=x.dtype)
         a = torch.exp(dt.unsqueeze(-1) * A.unsqueeze(0))          # (B,K,H,N)
@@ -792,6 +824,10 @@ class StreamConfig:
     patch_factor: int = 0             # 0=off, 2 or 4: continuous byte patcher (causal, learned, O(n/patch))
     patch_residual: bool = True       # keep byte-rate residual route for spelling/code/Unicode
     activation_checkpointing: bool = False  # trade recompute for T4 VRAM
+    # Per-block width controls. Defaults reproduce the historical block exactly.
+    ssm_d_conv: int = 4               # depthwise causal conv width (latent positions)
+    ssm_expand: int = 2               # inner width = n_embd * ssm_expand
+    dt_rank: int = 0                  # 0 = full-rank timestep map; >0 = low-rank bottleneck
     # SSM initialization. 'legacy' is the flat pole at -1 (default: it measured
     # better at 0.85M/1500 steps). 's4d' gives each mode a distinct pole
     # (decay 1..N) plus a log-uniform Δ in [ssm_dt_min, ssm_dt_max]; use it as
@@ -896,6 +932,9 @@ class Stream(nn.Module):
         n_ssm = max(0, config.n_layer - config.n_retrieval - config.n_delta)
         self.blocks = nn.ModuleList(
             [SSMBlock(config.n_embd, ssm_d_state=config.ssm_d_state, bias=config.bias,
+                      ssm_d_conv=config.ssm_d_conv,
+                      ssm_expand=config.ssm_expand,
+                      dt_rank=config.dt_rank,
                       ssm_init=config.ssm_init, dt_min=config.ssm_dt_min,
                       dt_max=config.ssm_dt_max)
              for _ in range(n_ssm)]
@@ -933,7 +972,7 @@ class Stream(nn.Module):
         # ...and it zeroes SSM dt biases. Restore log-uniform Δ after that pass.
         for _m in self.modules():
             if isinstance(_m, SSMBlock):
-                _m.reset_timescale_bias()
+                _m.init_dt_path()
         for pn, p in self.named_parameters():
             # out_proj / c_proj / retrieval proj get GPT-2-style residual scaling.
             # '.proj.weight' matches only the retrieval block's proj (dt_proj and

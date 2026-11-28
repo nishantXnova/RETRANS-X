@@ -118,6 +118,21 @@
     Drive mount, code checkout, dataset build/download with SHA-256 check, a
     30-step throughput probe, chunked training with resume, and final BPB.
 
+    **Scaling past 10M:** `../PRE_50M_PLAN.md` re-derives knowledge
+    distillation, data curation, parameter allocation and post-training for a
+    byte-level SSM, and gates the 50M run behind cheap experiments. The
+    allocation change it introduces (`dt_rank`, a low-rank timestep map) frees
+    39% of every block at no cost to the architecture:
+
+    ```bash
+    # equal-param A/B: 14L/256D/N16/full vs 20L/256D/N32/rank32  (~10.03M each)
+    python train.py config/stream_10m_efficient.py
+    # 19M point for the scaling curve
+    python train.py config/stream_19m_probe.py
+    # 22L/576D/N32/rank32 = 49.43M, batch 8 x accum 2 to fit the T4
+    python train.py config/stream_50m_efficient.py
+    ```
+
 
 ### Architecture at a Glance
 

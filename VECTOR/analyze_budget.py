@@ -43,6 +43,9 @@ def build_config(settings: dict):
         ssm_dt_max=settings.get('ssm_dt_max', 1.0),
         patch_factor=settings.get('patch_factor', 0),
         patch_residual=settings.get('patch_residual', True),
+        ssm_d_conv=settings.get('ssm_d_conv', 4),
+        ssm_expand=settings.get('ssm_expand', 2),
+        dt_rank=settings.get('dt_rank', 0),
         n_retrieval=settings.get('n_retrieval', 0),
         n_attn_head=settings.get('n_attn_head', 4),
         window_size=settings.get('window_size', 128),
@@ -132,6 +135,33 @@ def audit(settings: dict, used_bytes: int = 256) -> dict:
             'patcher_params': groups.get('patcher', 0),
             'patcher_pct': pct(groups.get('patcher', 0)),
         },
+        'timestep_path': _timestep_path(config, groups['ssm_blocks']),
+    }
+
+
+def _timestep_path(config, ssm_params: int) -> dict:
+    """How much of the block budget the timestep map owns.
+
+    The historical full-rank map is hidden -> hidden, i.e. hidden^2 parameters
+    per layer, to produce a per-channel scalar. A rank-r bottleneck costs
+    2 * hidden * r and frees the rest for depth or state width.
+    """
+    hidden = config.n_embd * config.ssm_expand
+    n_ssm = max(1, max(0, config.n_layer - config.n_retrieval - config.n_delta))
+    full = hidden * hidden + hidden
+    rank = config.dt_rank
+    low = (2 * hidden * rank + hidden) if rank else full
+    per_layer = ssm_params // n_ssm
+    return {
+        'dt_rank': rank,
+        'hidden_width': hidden,
+        'full_rank_params_per_layer': full,
+        'actual_params_per_layer': low,
+        'saved_per_layer': full - low,
+        'saved_total': (full - low) * n_ssm,
+        'pct_of_ssm_blocks': (round(100.0 * (full - low) * n_ssm / ssm_params, 3)
+                              if ssm_params else 0.0),
+        'pct_of_block': round(100.0 * low / per_layer, 3) if per_layer else 0.0,
     }
 
 
@@ -144,6 +174,7 @@ def main() -> None:
     parser.add_argument('--ssm_d_state', type=int, default=16)
     parser.add_argument('--n_predict', type=int, default=4)
     parser.add_argument('--patch_factor', type=int, default=0)
+    parser.add_argument('--dt_rank', type=int, default=0)
     parser.add_argument('--n_retrieval', type=int, default=0)
     parser.add_argument('--n_delta', type=int, default=0)
     parser.add_argument('--used_bytes', type=int, default=256,
@@ -155,7 +186,7 @@ def main() -> None:
     if not args.config:
         settings = dict(n_embd=args.n_embd, n_layer=args.n_layer,
                         ssm_d_state=args.ssm_d_state, n_predict=args.n_predict,
-                        patch_factor=args.patch_factor,
+                        patch_factor=args.patch_factor, dt_rank=args.dt_rank,
                         n_retrieval=args.n_retrieval, n_delta=args.n_delta)
     result = audit(settings, used_bytes=args.used_bytes)
     if args.json:
@@ -178,6 +209,9 @@ def main() -> None:
         print(f"  {name:32s} {value:>10,}")
     print("\nsequence efficiency:")
     for name, value in result['sequence_efficiency'].items():
+        print(f"  {name:32s} {value:>10,}")
+    print("\ntimestep path:")
+    for name, value in result['timestep_path'].items():
         print(f"  {name:32s} {value:>10,}")
 
 

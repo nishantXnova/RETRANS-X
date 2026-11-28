@@ -83,6 +83,9 @@ gate_bypass = False
 # MoE-Stream specific
 ssm_d_conv = 4
 ssm_expand = 2
+# 0 = full-rank timestep projection (historical). >0 = low-rank bottleneck,
+# which frees ~36% of a 512-wide block at dt_rank=32. See PRE_50M_PLAN.md.
+dt_rank = 0
 top_k = 2
 expert_hidden_mult = 4
 importance_momentum = 0.999
@@ -270,6 +273,7 @@ else:
     model_args = dict(
         vocab_size=vocab_size, n_embd=n_embd, n_layer=n_layer,
         ssm_d_state=ssm_d_state, n_predict=n_predict,
+        ssm_d_conv=ssm_d_conv, ssm_expand=ssm_expand, dt_rank=dt_rank,
         block_size=block_size, dropout=dropout, bias=bias,
         n_retrieval=n_retrieval, n_attn_head=n_attn_head,
         window_size=window_size, n_global=n_global,

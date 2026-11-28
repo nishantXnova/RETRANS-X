@@ -10,6 +10,9 @@ Metrics
 -------
   bpb              bits per byte, primary head only (the honest next-byte model)
   bpb_ci95         document/window bootstrap 95% interval (not a seed average)
+  bpb_by_horizon   BPB of each multi-horizon head (value of the auxiliary heads)
+  bpb_by_position  BPB per eighth of the window; late/early ratio diagnoses
+                   recurrent-state saturation (raise ssm_d_state, not depth)
   top1_h0..hN      argmax agreement of each horizon head with the true byte
   tokens_per_round projected self-speculative yield if heads were independent:
                    1 + a1 + a1a2 + ... (head 0 is always accepted)
@@ -181,6 +184,13 @@ def evaluate(args) -> dict:
     correct = np.zeros(npred, dtype=np.int64)
     horizon_counts = np.zeros(npred, dtype=np.int64)
     total_targets = 0
+    # Diagnostics that turn BPB into a decision: where in the window does the
+    # recurrent state run out, and how much is each extra horizon worth?
+    n_buckets = 8
+    bucket_nll = np.zeros(n_buckets, dtype=np.float64)
+    bucket_counts = np.zeros(n_buckets, dtype=np.float64)
+    horizon_nll = np.zeros(npred, dtype=np.float64)
+    horizon_nll_counts = np.zeros(npred, dtype=np.float64)
 
     for offset in range(0, len(starts), batch):
         chunk = starts[offset:offset + batch]
@@ -198,13 +208,28 @@ def evaluate(args) -> dict:
         counts.extend([float(per_position.shape[1])] * per_position.shape[0])
         total_targets += y.numel()
 
+        column_nll = per_position.sum(dim=0).double().cpu().numpy() / math.log(2.0)
+        edges = np.linspace(0, per_position.shape[1], n_buckets + 1).astype(int)
+        for b in range(n_buckets):
+            lo_i, hi_i = int(edges[b]), int(edges[b + 1])
+            if hi_i > lo_i:
+                bucket_nll[b] += float(column_nll[lo_i:hi_i].sum())
+                bucket_counts[b] += float((hi_i - lo_i) * per_position.shape[0])
+
         for k in range(npred):
             valid = x.shape[1] - k
             if valid <= 0:
                 continue
-            predicted = logits[:, :valid, k].argmax(dim=-1)
-            correct[k] += int((predicted == y[:, k:k + valid]).sum())
+            head_k = logits[:, :valid, k]
+            target_k = y[:, k:k + valid]
+            predicted = head_k.argmax(dim=-1)
+            correct[k] += int((predicted == target_k).sum())
             horizon_counts[k] += predicted.numel()
+            ce_k = F.cross_entropy(
+                head_k.reshape(-1, model.config.vocab_size),
+                target_k.reshape(-1), reduction='sum')
+            horizon_nll[k] += float(ce_k) / math.log(2.0)
+            horizon_nll_counts[k] += float(target_k.numel())
 
     nll = np.asarray(nll, dtype=np.float64)
     counts = np.asarray(counts, dtype=np.float64)
@@ -223,6 +248,24 @@ def evaluate(args) -> dict:
     for k in range(1, npred):
         running *= acc[k]
         projected += running
+
+    edges = np.linspace(0, block, n_buckets + 1).astype(int)
+    bpb_by_position = [
+        {'bytes': [int(edges[b]), int(edges[b + 1])],
+         'bpb': (round(float(bucket_nll[b] / bucket_counts[b]), 5)
+                 if bucket_counts[b] else None)}
+        for b in range(n_buckets)
+    ]
+    bpb_by_horizon = [
+        (round(float(horizon_nll[k] / horizon_nll_counts[k]), 5)
+         if horizon_nll_counts[k] else None)
+        for k in range(npred)
+    ]
+    # Late-window BPB / early-window BPB. A value well above 1 means the fixed
+    # recurrent state is saturating: raise ssm_d_state before adding layers.
+    first = bpb_by_position[0]['bpb']
+    last = bpb_by_position[-1]['bpb']
+    saturation = round(last / first, 4) if first and last else None
 
     _, state = model.prefill(torch.zeros(1, 1, dtype=torch.long, device=device))
     # A BPB number is only reproducible together with the data it was measured
@@ -248,6 +291,9 @@ def evaluate(args) -> dict:
         'bpb_ci95': [round(float(lo), 5), round(float(hi), 5)],
         'bpb_stderr': round(float(boots_std(boots)), 5),
         'top1_horizons': [round(a, 4) for a in acc],
+        'bpb_by_horizon': bpb_by_horizon,
+        'bpb_by_position': bpb_by_position,
+        'late_over_early_bpb': saturation,
         'projected_tokens_per_speculative_round': round(projected, 4),
         'decode_state_bytes': _state_bytes(state),
         'n_predict': npred,
