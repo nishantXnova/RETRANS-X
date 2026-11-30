@@ -1,0 +1,43 @@
+{
+  "summary": {
+    "bytes_total": 50000219,
+    "bytes_kept": 48005465,
+    "byte_fraction": 0.9601,
+    "runs": 438209,
+    "runs_per_doc": 7.701,
+    "run_length_mean": 109.5,
+    "run_length_p05": 32,
+    "run_length_p50": 72,
+    "run_length_p95": 312,
+    "run_length_max": 3624,
+    "runs_shorter_than_64": 176521,
+    "runs_shorter_than_64_bytes": 7387413,
+    "docs_touched": 56902,
+    "docs_touched_fraction": 1.0,
+    "doc_survival_mean": 0.9546,
+    "doc_survival_p05": 0.8171,
+    "doc_survival_p50": 0.9723,
+    "docs_fully_kept": 15793,
+    "holes": 88629,
+    "hole_bytes": 1505344,
+    "hole_length_p50": 16,
+    "hole_length_max": 176,
+    "holes_ge_128": 19,
+    "holes_ge_128_bytes": 2616,
+    "window": 16,
+    "stride": 8,
+    "min_hole": 0,
+    "windows": 6143352,
+    "distinct_windows": 4215028,
+    "first_occurrence_fraction": 0.68611,
+    "mask_seconds": 7.5
+  },
+  "information": {
+    "raw_zlib_bytes": 15281071,
+    "kept_zlib_bytes": 15357106,
+    "kept_raw_bytes": 48005465,
+    "raw_ratio": 0.3056,
+    "kept_ratio": 0.3199,
+    "information_ratio": 1.005
+  }
+}

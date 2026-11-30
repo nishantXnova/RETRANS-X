@@ -1,0 +1,203 @@
+{
+  "documents": 200000,
+  "bytes": 176837189,
+  "summary": {
+    "length": {
+      "mean": 884.1859,
+      "p05": 528.0,
+      "p50": 781.0,
+      "p95": 1704.0,
+      "max": 4495.0
+    },
+    "ends_terminal": {
+      "true_fraction": 0.98893,
+      "count": 197786
+    },
+    "ends_suspicious": {
+      "true_fraction": 0.00019,
+      "count": 39
+    },
+    "periods": {
+      "mean": 16.9844,
+      "p05": 8.0,
+      "p50": 13.0,
+      "p95": 46.0,
+      "max": 145.0
+    },
+    "commas": {
+      "mean": 8.132,
+      "p05": 2.0,
+      "p50": 7.0,
+      "p95": 17.0,
+      "max": 230.0
+    },
+    "quotes": {
+      "mean": 6.7008,
+      "p05": 0.0,
+      "p50": 4.0,
+      "p95": 22.0,
+      "max": 106.0
+    },
+    "digits": {
+      "mean": 0.0311,
+      "p05": 0.0,
+      "p50": 0.0,
+      "p95": 0.0,
+      "max": 24.0
+    },
+    "upper": {
+      "mean": 24.8089,
+      "p05": 11.0,
+      "p50": 19.0,
+      "p95": 65.0,
+      "max": 213.0
+    },
+    "newlines": {
+      "mean": 4.3375,
+      "p05": 1.0,
+      "p50": 3.0,
+      "p95": 11.0,
+      "max": 47.0
+    },
+    "distinct_bytes": {
+      "mean": 37.1977,
+      "p05": 31.0,
+      "p50": 37.0,
+      "p95": 44.0,
+      "max": 59.0
+    },
+    "longest_run": {
+      "mean": 2.0063,
+      "p05": 2.0,
+      "p50": 2.0,
+      "p95": 2.0,
+      "max": 38.0
+    },
+    "zlib_ratio": {
+      "mean": 0.5083,
+      "p05": 0.432,
+      "p50": 0.5129,
+      "p95": 0.5658,
+      "max": 0.7908
+    }
+  },
+  "flags": {
+    "ends_mid_sentence": 2214,
+    "ends_mid_sentence_bytes": 2287606,
+    "degenerate_run": 0,
+    "shorter_than_200_bytes": 3,
+    "any_flag": 2216,
+    "any_flag_bytes": 2287956,
+    "any_flag_fraction": 0.01294
+  },
+  "worst": [
+    {
+      "doc": 203198,
+      "length": 4495,
+      "ends_terminal": false,
+      "longest_run": 2,
+      "distinct_bytes": 37,
+      "head": "Lily and Tom were playing in the kitchen. They liked to pretend they were chefs and make y",
+      "tail": "aments and the veins and the arteries and the capillaries and the blood and the plasma and"
+    },
+    {
+      "doc": 691946,
+      "length": 4372,
+      "ends_terminal": false,
+      "longest_run": 2,
+      "distinct_bytes": 43,
+      "head": "Tom and Lily were twins who liked to help their mom in the kitchen. Sometimes they helped ",
+      "tail": "rateful and respectful. He said he hoped they would be kind and polite to all dishwashers,"
+    },
+    {
+      "doc": 725763,
+      "length": 784,
+      "ends_terminal": false,
+      "longest_run": 16,
+      "distinct_bytes": 39,
+      "head": "----------------\nOne evening, Mark was feeling a bit sad. His day had been difficult. He l",
+      "tail": "bright, they were happy that they had lightened up the difficult evening.\n----------------"
+    },
+    {
+      "doc": 282694,
+      "length": 4219,
+      "ends_terminal": false,
+      "longest_run": 2,
+      "distinct_bytes": 44,
+      "head": "Tim and Lily were twins who liked to play outside. They had a big yard with a swing, a sli",
+      "tail": "d nuts and cookies to make a picnic. We can pretend we are having a feast with our friends"
+    },
+    {
+      "doc": 652699,
+      "length": 4334,
+      "ends_terminal": false,
+      "longest_run": 2,
+      "distinct_bytes": 46,
+      "head": "Tom and Mia were going on a safari with their mom and dad. They were very excited to see t",
+      "tail": "hey would never forget. He gave them a picture, a picture he had taken with his camera. It"
+    },
+    {
+      "doc": 240286,
+      "length": 3983,
+      "ends_terminal": false,
+      "longest_run": 2,
+      "distinct_bytes": 43,
+      "head": "Lila loved dolphins. She liked to watch them jump and play in the water. She wanted to be ",
+      "tail": "her mom and dad and her new friends. She hoped to see them again soon. She knew they would"
+    },
+    {
+      "doc": 660428,
+      "length": 4107,
+      "ends_terminal": false,
+      "longest_run": 2,
+      "distinct_bytes": 46,
+      "head": "Lily did not want to dress up. She wanted to stay in her pajamas and play with her toys. B",
+      "tail": "she was a brave and smart girl. They said they liked her clothes.\nLily was happy and proud"
+    },
+    {
+      "doc": 888347,
+      "length": 4001,
+      "ends_terminal": false,
+      "longest_run": 2,
+      "distinct_bytes": 45,
+      "head": "Tim and Mia are playing with cubes. They have many cubes of different colors and shapes. T",
+      "tail": "can be kind to the rat? We can share our food with the rat? We can be friends with the rat"
+    },
+    {
+      "doc": 848304,
+      "length": 4090,
+      "ends_terminal": false,
+      "longest_run": 2,
+      "distinct_bytes": 46,
+      "head": "Tom and Lily liked to play with their toys in their room. They had many toys, but their fa",
+      "tail": "mals. Thank you for everything.\"\nThey hugged and kissed. They played some more. They had a"
+    },
+    {
+      "doc": 788376,
+      "length": 3987,
+      "ends_terminal": false,
+      "longest_run": 2,
+      "distinct_bytes": 45,
+      "head": "Ben and Mia were at the beach with their mom and dad. They saw a big boat with many people",
+      "tail": " on, Mia and Ben. Let's play. Let's have fun. Let's be happy.\" Dora said, excitedly.\n\"Okay"
+    },
+    {
+      "doc": 725994,
+      "length": 3754,
+      "ends_terminal": false,
+      "longest_run": 2,
+      "distinct_bytes": 43,
+      "head": "Lily and Tom were playing in the garden. They liked to dig holes and pretend they were pir",
+      "tail": " bismuth, and polonium, and astatine, and selenium, and tellurium, and iodine, and bromine"
+    },
+    {
+      "doc": 53203,
+      "length": 4133,
+      "ends_terminal": false,
+      "longest_run": 2,
+      "distinct_bytes": 47,
+      "head": "Lily and Tom were going to visit their grandma. They had to pack their bags with clothes a",
+      "tail": "anked her.\n\"That was a wonderful story, grandma. We learned that being weak or strong does"
+    }
+  ]
+}

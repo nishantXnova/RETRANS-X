@@ -1,0 +1,4 @@
+# Generated artifacts (reproducible via byte_mask.py)
+data/
+__pycache__/
+*.pyc

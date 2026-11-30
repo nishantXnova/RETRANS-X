@@ -1,0 +1,23 @@
+{
+  "window": 32,
+  "stride": 8,
+  "docs": 113913,
+  "summary": {
+    "bytes_total": 100000005,
+    "bytes_kept": 98185150,
+    "byte_fraction": 0.9819,
+    "runs": 124542,
+    "run_length_mean": 788.4,
+    "run_length_p05": 128,
+    "run_length_p50": 734,
+    "run_length_p95": 1571,
+    "run_length_max": 4218,
+    "runs_shorter_than_64": 2502,
+    "runs_shorter_than_64_bytes": 124630,
+    "docs_touched": 113913,
+    "docs_touched_fraction": 1.0,
+    "doc_survival_mean": 0.9797,
+    "doc_survival_p05": 0.915,
+    "doc_survival_p50": 0.9937
+  }
+}

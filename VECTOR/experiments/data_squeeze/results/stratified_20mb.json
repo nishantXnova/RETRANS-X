@@ -1,0 +1,237 @@
+{
+  "window": 32,
+  "stride": 8,
+  "docs": 22781,
+  "bytes": 20000371,
+  "shingles": 2411795,
+  "patterns": 2347039,
+  "population": {
+    "1": {
+      "positions": 2322172,
+      "position_fraction": 0.9628,
+      "patterns": 2322172,
+      "pattern_fraction": 0.9894
+    },
+    "2-4": {
+      "positions": 51129,
+      "position_fraction": 0.0212,
+      "patterns": 22534,
+      "pattern_fraction": 0.0096
+    },
+    "5-16": {
+      "positions": 14735,
+      "position_fraction": 0.0061,
+      "patterns": 2033,
+      "pattern_fraction": 0.0009
+    },
+    "17-64": {
+      "positions": 6729,
+      "position_fraction": 0.0028,
+      "patterns": 227,
+      "pattern_fraction": 0.0001
+    },
+    "65+": {
+      "positions": 17030,
+      "position_fraction": 0.0071,
+      "patterns": 73,
+      "pattern_fraction": 0.0
+    }
+  },
+  "rows": [
+    {
+      "policy": "baseline",
+      "docs": 22781,
+      "bytes": 20000371,
+      "byte_fraction": 1.0,
+      "unique_mass_fraction": 1.0,
+      "retention": {
+        "1": {
+          "positions": 2322172,
+          "patterns": 2322172,
+          "position_retention": 1.0,
+          "pattern_retention": 1.0
+        },
+        "2-4": {
+          "positions": 51129,
+          "patterns": 22534,
+          "position_retention": 1.0,
+          "pattern_retention": 1.0
+        },
+        "5-16": {
+          "positions": 14735,
+          "patterns": 2033,
+          "position_retention": 1.0,
+          "pattern_retention": 1.0
+        },
+        "17-64": {
+          "positions": 6729,
+          "patterns": 227,
+          "position_retention": 1.0,
+          "pattern_retention": 1.0
+        },
+        "65+": {
+          "positions": 17030,
+          "patterns": 73,
+          "position_retention": 1.0,
+          "pattern_retention": 1.0
+        }
+      }
+    },
+    {
+      "policy": "coverage theta=0.70",
+      "docs": 22781,
+      "bytes": 20000371,
+      "byte_fraction": 1.0,
+      "unique_mass_fraction": 1.0,
+      "retention": {
+        "1": {
+          "positions": 2322172,
+          "patterns": 2322172,
+          "position_retention": 1.0,
+          "pattern_retention": 1.0
+        },
+        "2-4": {
+          "positions": 51129,
+          "patterns": 22534,
+          "position_retention": 1.0,
+          "pattern_retention": 1.0
+        },
+        "5-16": {
+          "positions": 14735,
+          "patterns": 2033,
+          "position_retention": 1.0,
+          "pattern_retention": 1.0
+        },
+        "17-64": {
+          "positions": 6729,
+          "patterns": 227,
+          "position_retention": 1.0,
+          "pattern_retention": 1.0
+        },
+        "65+": {
+          "positions": 17030,
+          "patterns": 73,
+          "position_retention": 1.0,
+          "pattern_retention": 1.0
+        }
+      }
+    },
+    {
+      "policy": "coverage theta=0.85",
+      "docs": 22463,
+      "bytes": 19790072,
+      "byte_fraction": 0.9895,
+      "unique_mass_fraction": 0.9913,
+      "retention": {
+        "1": {
+          "positions": 2322172,
+          "patterns": 2322172,
+          "position_retention": 0.9912,
+          "pattern_retention": 0.9912
+        },
+        "2-4": {
+          "positions": 51129,
+          "patterns": 22534,
+          "position_retention": 0.9975,
+          "pattern_retention": 0.9973
+        },
+        "5-16": {
+          "positions": 14735,
+          "patterns": 2033,
+          "position_retention": 1.0,
+          "pattern_retention": 1.0
+        },
+        "17-64": {
+          "positions": 6729,
+          "patterns": 227,
+          "position_retention": 1.0,
+          "pattern_retention": 1.0
+        },
+        "65+": {
+          "positions": 17030,
+          "patterns": 73,
+          "position_retention": 1.0,
+          "pattern_retention": 1.0
+        }
+      }
+    },
+    {
+      "policy": "coverage theta=0.90",
+      "docs": 21353,
+      "bytes": 19008826,
+      "byte_fraction": 0.9504,
+      "unique_mass_fraction": 0.9565,
+      "retention": {
+        "1": {
+          "positions": 2322172,
+          "patterns": 2322172,
+          "position_retention": 0.9564,
+          "pattern_retention": 0.9564
+        },
+        "2-4": {
+          "positions": 51129,
+          "patterns": 22534,
+          "position_retention": 0.9663,
+          "pattern_retention": 0.9649
+        },
+        "5-16": {
+          "positions": 14735,
+          "patterns": 2033,
+          "position_retention": 0.9916,
+          "pattern_retention": 0.9897
+        },
+        "17-64": {
+          "positions": 6729,
+          "patterns": 227,
+          "position_retention": 1.0,
+          "pattern_retention": 1.0
+        },
+        "65+": {
+          "positions": 17030,
+          "patterns": 73,
+          "position_retention": 1.0,
+          "pattern_retention": 1.0
+        }
+      }
+    },
+    {
+      "policy": "random -> 20MB",
+      "docs": 22781,
+      "bytes": 20000371,
+      "byte_fraction": 1.0,
+      "unique_mass_fraction": 1.0,
+      "retention": {
+        "1": {
+          "positions": 2322172,
+          "patterns": 2322172,
+          "position_retention": 1.0,
+          "pattern_retention": 1.0
+        },
+        "2-4": {
+          "positions": 51129,
+          "patterns": 22534,
+          "position_retention": 1.0,
+          "pattern_retention": 1.0
+        },
+        "5-16": {
+          "positions": 14735,
+          "patterns": 2033,
+          "position_retention": 1.0,
+          "pattern_retention": 1.0
+        },
+        "17-64": {
+          "positions": 6729,
+          "patterns": 227,
+          "position_retention": 1.0,
+          "pattern_retention": 1.0
+        },
+        "65+": {
+          "positions": 17030,
+          "patterns": 73,
+          "position_retention": 1.0,
+          "pattern_retention": 1.0
+        }
+      }
+    }
+  ]
+}

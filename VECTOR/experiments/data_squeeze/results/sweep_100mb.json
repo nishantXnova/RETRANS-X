@@ -1,0 +1,173 @@
+{
+  "window": 32,
+  "stride": 8,
+  "docs": 113913,
+  "bytes": 100000005,
+  "shingles": 12058608,
+  "distinct_shingles": 11480604,
+  "duplicate_fraction": 0.04793,
+  "within_document": {
+    "shingles": 12058608,
+    "distinct_pairs": 12056900,
+    "within_doc_duplicate_fraction": 0.00014164155597395922
+  },
+  "residual": {
+    "arm": "coverage theta=0.9",
+    "residual_duplicate_fraction": 0.03168,
+    "bytes": 87013938,
+    "unique_mass": 10169907
+  },
+  "rows": [
+    {
+      "name": "baseline",
+      "docs": 113913,
+      "bytes": 100000005,
+      "byte_fraction": 1.0,
+      "unique_mass": 11480604,
+      "unique_fraction_of_all": 1.0,
+      "val_coverage": 0.06727,
+      "mean_doc_novelty": 0.9491
+    },
+    {
+      "name": "coverage theta=0.0",
+      "docs": 113913,
+      "bytes": 100000005,
+      "byte_fraction": 1.0,
+      "unique_mass": 11480604,
+      "unique_fraction_of_all": 1.0,
+      "val_coverage": 0.06727,
+      "mean_doc_novelty": 0.9491
+    },
+    {
+      "name": "coverage theta=0.2",
+      "docs": 113913,
+      "bytes": 100000005,
+      "byte_fraction": 1.0,
+      "unique_mass": 11480604,
+      "unique_fraction_of_all": 1.0,
+      "val_coverage": 0.06727,
+      "mean_doc_novelty": 0.9491
+    },
+    {
+      "name": "coverage theta=0.3",
+      "docs": 113913,
+      "bytes": 100000005,
+      "byte_fraction": 1.0,
+      "unique_mass": 11480604,
+      "unique_fraction_of_all": 1.0,
+      "val_coverage": 0.06727,
+      "mean_doc_novelty": 0.9491
+    },
+    {
+      "name": "coverage theta=0.4",
+      "docs": 113913,
+      "bytes": 100000005,
+      "byte_fraction": 1.0,
+      "unique_mass": 11480604,
+      "unique_fraction_of_all": 1.0,
+      "val_coverage": 0.06727,
+      "mean_doc_novelty": 0.9491
+    },
+    {
+      "name": "coverage theta=0.5",
+      "docs": 113913,
+      "bytes": 100000005,
+      "byte_fraction": 1.0,
+      "unique_mass": 11480604,
+      "unique_fraction_of_all": 1.0,
+      "val_coverage": 0.06727,
+      "mean_doc_novelty": 0.9491
+    },
+    {
+      "name": "coverage theta=0.6",
+      "docs": 113909,
+      "bytes": 99997757,
+      "byte_fraction": 1.0,
+      "unique_mass": 11480450,
+      "unique_fraction_of_all": 1.0,
+      "val_coverage": 0.06727,
+      "mean_doc_novelty": 0.9491
+    },
+    {
+      "name": "coverage theta=0.7",
+      "docs": 113771,
+      "bytes": 99911631,
+      "byte_fraction": 0.9991,
+      "unique_mass": 11473706,
+      "unique_fraction_of_all": 0.9994,
+      "val_coverage": 0.06724,
+      "mean_doc_novelty": 0.9494
+    },
+    {
+      "name": "coverage theta=0.8",
+      "docs": 111665,
+      "bytes": 98476685,
+      "byte_fraction": 0.9848,
+      "unique_mass": 11344447,
+      "unique_fraction_of_all": 0.9881,
+      "val_coverage": 0.06647,
+      "mean_doc_novelty": 0.9528
+    },
+    {
+      "name": "coverage theta=0.9",
+      "docs": 96502,
+      "bytes": 87013938,
+      "byte_fraction": 0.8701,
+      "unique_mass": 10169907,
+      "unique_fraction_of_all": 0.8858,
+      "val_coverage": 0.05921,
+      "mean_doc_novelty": 0.9671
+    },
+    {
+      "name": "random drop -> 87MB",
+      "docs": 99062,
+      "bytes": 87014196,
+      "byte_fraction": 0.8701,
+      "unique_mass": 10016999,
+      "unique_fraction_of_all": 0.8725,
+      "val_coverage": 0.06369,
+      "mean_doc_novelty": 0.949
+    },
+    {
+      "name": "random drop -> 98MB",
+      "docs": 112206,
+      "bytes": 98476774,
+      "byte_fraction": 0.9848,
+      "unique_mass": 11309276,
+      "unique_fraction_of_all": 0.9851,
+      "val_coverage": 0.06688,
+      "mean_doc_novelty": 0.9491
+    },
+    {
+      "name": "random drop -> 100MB",
+      "docs": 113813,
+      "bytes": 99912133,
+      "byte_fraction": 0.9991,
+      "unique_mass": 11470806,
+      "unique_fraction_of_all": 0.9991,
+      "val_coverage": 0.06724,
+      "mean_doc_novelty": 0.9491
+    },
+    {
+      "name": "random drop -> 100MB",
+      "docs": 113912,
+      "bytes": 99998865,
+      "byte_fraction": 1.0,
+      "unique_mass": 11480475,
+      "unique_fraction_of_all": 1.0,
+      "val_coverage": 0.06727,
+      "mean_doc_novelty": 0.9491
+    },
+    {
+      "name": "random drop -> 100MB",
+      "docs": 113913,
+      "bytes": 100000005,
+      "byte_fraction": 1.0,
+      "unique_mass": 11480604,
+      "unique_fraction_of_all": 1.0,
+      "val_coverage": 0.06727,
+      "mean_doc_novelty": 0.9491
+    }
+  ],
+  "elapsed_seconds": 201.7
+}

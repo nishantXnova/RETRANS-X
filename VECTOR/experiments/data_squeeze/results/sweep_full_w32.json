@@ -1,0 +1,143 @@
+{
+  "window": 32,
+  "stride": 8,
+  "docs": 895412,
+  "bytes": 791694450,
+  "shingles": 95492348,
+  "distinct_shingles": 84952810,
+  "duplicate_fraction": 0.11037,
+  "within_document": {
+    "shingles": 95492348,
+    "distinct_pairs": 95478455,
+    "within_doc_duplicate_fraction": 0.00014548809711956157
+  },
+  "residual": {
+    "arm": "coverage theta=0.90",
+    "residual_duplicate_fraction": 0.04451,
+    "bytes": 431111155,
+    "unique_mass": 49688776
+  },
+  "rows": [
+    {
+      "name": "baseline",
+      "docs": 895412,
+      "bytes": 791694450,
+      "byte_fraction": 1.0,
+      "unique_mass": 84952810,
+      "unique_fraction_of_all": 1.0,
+      "val_coverage": 0.15303,
+      "mean_doc_novelty": 0.887
+    },
+    {
+      "name": "coverage theta=0.50",
+      "docs": 894799,
+      "bytes": 791303153,
+      "byte_fraction": 0.9995,
+      "unique_mass": 84932249,
+      "unique_fraction_of_all": 0.9998,
+      "val_coverage": 0.15299,
+      "mean_doc_novelty": 0.8873
+    },
+    {
+      "name": "coverage theta=0.60",
+      "docs": 889402,
+      "bytes": 787646498,
+      "byte_fraction": 0.9949,
+      "unique_mass": 84695851,
+      "unique_fraction_of_all": 0.997,
+      "val_coverage": 0.15265,
+      "mean_doc_novelty": 0.8892
+    },
+    {
+      "name": "coverage theta=0.70",
+      "docs": 859198,
+      "bytes": 765755745,
+      "byte_fraction": 0.9672,
+      "unique_mass": 83019980,
+      "unique_fraction_of_all": 0.9772,
+      "val_coverage": 0.15011,
+      "mean_doc_novelty": 0.8972
+    },
+    {
+      "name": "coverage theta=0.80",
+      "docs": 756913,
+      "bytes": 682720612,
+      "byte_fraction": 0.8624,
+      "unique_mass": 75613553,
+      "unique_fraction_of_all": 0.8901,
+      "val_coverage": 0.13923,
+      "mean_doc_novelty": 0.9161
+    },
+    {
+      "name": "coverage theta=0.85",
+      "docs": 651998,
+      "bytes": 587772995,
+      "byte_fraction": 0.7424,
+      "unique_mass": 66254603,
+      "unique_fraction_of_all": 0.7799,
+      "val_coverage": 0.12586,
+      "mean_doc_novelty": 0.9306
+    },
+    {
+      "name": "coverage theta=0.90",
+      "docs": 485956,
+      "bytes": 431111155,
+      "byte_fraction": 0.5445,
+      "unique_mass": 49688776,
+      "unique_fraction_of_all": 0.5849,
+      "val_coverage": 0.10232,
+      "mean_doc_novelty": 0.949
+    },
+    {
+      "name": "random drop -> 431MB",
+      "docs": 487848,
+      "bytes": 431111199,
+      "byte_fraction": 0.5445,
+      "unique_mass": 47475373,
+      "unique_fraction_of_all": 0.5588,
+      "val_coverage": 0.12101,
+      "mean_doc_novelty": 0.887
+    },
+    {
+      "name": "random drop -> 588MB",
+      "docs": 664760,
+      "bytes": 587773377,
+      "byte_fraction": 0.7424,
+      "unique_mass": 63934067,
+      "unique_fraction_of_all": 0.7526,
+      "val_coverage": 0.13631,
+      "mean_doc_novelty": 0.887
+    },
+    {
+      "name": "random drop -> 683MB",
+      "docs": 772176,
+      "bytes": 682720755,
+      "byte_fraction": 0.8624,
+      "unique_mass": 73771910,
+      "unique_fraction_of_all": 0.8684,
+      "val_coverage": 0.14445,
+      "mean_doc_novelty": 0.887
+    },
+    {
+      "name": "random drop -> 766MB",
+      "docs": 866025,
+      "bytes": 765756035,
+      "byte_fraction": 0.9672,
+      "unique_mass": 82304246,
+      "unique_fraction_of_all": 0.9688,
+      "val_coverage": 0.15101,
+      "mean_doc_novelty": 0.887
+    },
+    {
+      "name": "random drop -> 788MB",
+      "docs": 890817,
+      "bytes": 787647727,
+      "byte_fraction": 0.9949,
+      "unique_mass": 84540930,
+      "unique_fraction_of_all": 0.9952,
+      "val_coverage": 0.1527,
+      "mean_doc_novelty": 0.887
+    }
+  ],
+  "elapsed_seconds": 1516.3
+}

@@ -1,0 +1,41 @@
+{
+  "budget": 40000000,
+  "val_bytes": 2000000,
+  "raw": {
+    "bits_per_byte": 1.572,
+    "val_positions": 1999996,
+    "orders": {
+      "4": 1.6456,
+      "2": 2.458
+    },
+    "coverage": {
+      "4": 0.9978,
+      "2": 0.9998
+    },
+    "table_entries": {
+      "4": 231994,
+      "2": 14764
+    },
+    "train_bytes": 40000000
+  },
+  "squeezed": {
+    "bits_per_byte": 1.5753,
+    "val_positions": 1999996,
+    "orders": {
+      "4": 1.6476,
+      "2": 2.4612
+    },
+    "coverage": {
+      "4": 0.9978,
+      "2": 0.9998
+    },
+    "table_entries": {
+      "4": 253579,
+      "2": 16408
+    },
+    "train_bytes": 40000000
+  },
+  "bits_per_byte_delta": 0.0033,
+  "relative_improvement": -0.0021,
+  "verdict": "squeezed worse"
+}
